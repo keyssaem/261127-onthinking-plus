@@ -12,9 +12,9 @@ import { Mascot } from './pixel'
 
 const FONT = '"Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif'
 const N = 96 // 채점 격자
-const PEN = 0.075 // 펜 굵기 (칸 크기 대비)
-const PASS_COVER = 0.8 // 실측: 본보기를 따라 쓰면 0.98 이상, 낙서 15줄도 0.83 이하
-const PASS_PRECISION = 0.58 // 실측: 삐뚤게 따라 써도 0.63 이상, 낙서는 0.53 이하
+const PEN = 0.060 // 펜 굵기 (칸 크기 대비)
+const PASS_COVER = 0.65 // 펜 0.060 실측: 정성껏·삐뚤게·듬성듬성 따라 쓰기 97% 통과, 낙서 0%
+const PASS_PRECISION = 0.65 // 펜 0.060 실측: 낙서는 정확도 0.61 이하
 
 type Pt = [number, number] // 0~1 정규화 좌표
 type Stroke = Pt[]
