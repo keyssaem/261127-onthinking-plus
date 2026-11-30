@@ -1,8 +1,13 @@
 import {
   arrayUnion,
+  deleteField,
+  Timestamp,
   collection,
   doc,
   getDoc,
+  getDocs,
+  query,
+  where,
   increment,
   serverTimestamp,
   setDoc,
@@ -80,10 +85,33 @@ export async function recordAttempt(
       wrong: increment(isCorrect === false ? 1 : 0),
       last_seen: serverTimestamp(),
       ...(known === undefined ? {} : { known_flag: known }),
+      // 오답 노트: 틀리면 3일 뒤 복습 (복습 중에 또 틀려도 처음부터)
+      ...(isCorrect === false ? { review: { stage: 1, due: Timestamp.fromMillis(Date.now() + 3 * DAY) } } : {}),
     },
     { merge: true },
   )
   return isCorrect
+}
+
+const DAY = 24 * 60 * 60 * 1000
+export type Review = { stage: 1 | 2; due: number } // due: ms
+
+/**
+ * 복습 결과: 모두 맞히면 1단계(3일) → 2단계(처음 틀린 날로부터 7일 무렵, 4일 뒤) → 졸업(오답 노트에서 빠짐)
+ * 하나라도 틀리면 다시 3일 뒤
+ */
+export async function finishReview(student: Student, wordId: string, allCorrect: boolean, stage: 1 | 2) {
+  if (!db) return
+  const review = !allCorrect
+    ? { stage: 1, due: Timestamp.fromMillis(Date.now() + 3 * DAY) }
+    : stage === 1
+      ? { stage: 2, due: Timestamp.fromMillis(Date.now() + 4 * DAY) }
+      : deleteField()
+  await setDoc(
+    doc(db, ...studentBase(student), 'progress', `${student.id}__${wordId}`),
+    { studentId: student.id, wordId, review, ...(allCorrect && stage === 2 ? { reviewedOut: serverTimestamp() } : {}) },
+    { merge: true },
+  )
 }
 
 /** 두 번째 시도까지 기록한 뒤에만 열람 가능 (보안 규칙) */
@@ -125,4 +153,16 @@ export async function tracedHanja(student: Student, wordId: string): Promise<str
   if (!db) return []
   const s = await getDoc(doc(db, ...studentBase(student), 'progress', `${student.id}__${wordId}`)).catch(() => null)
   return (s?.data()?.hanja as string[] | undefined) ?? []
+}
+
+/** 지금 복습할 낱말 (복습 날짜가 지난 순) */
+export async function dueReviews(student: Student): Promise<{ wordId: string; stage: 1 | 2 }[]> {
+  if (!db) return []
+  const snap = await getDocs(query(collection(db, ...studentBase(student), 'progress'), where('studentId', '==', student.id)))
+  const now = Date.now()
+  return snap.docs
+    .map((d) => d.data())
+    .filter((p) => p.review?.due && (p.review.due as Timestamp).toMillis() <= now)
+    .sort((a, b) => (a.review.due as Timestamp).toMillis() - (b.review.due as Timestamp).toMillis())
+    .map((p) => ({ wordId: p.wordId as string, stage: p.review.stage as 1 | 2 }))
 }

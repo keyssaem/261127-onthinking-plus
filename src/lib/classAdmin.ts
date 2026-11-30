@@ -23,6 +23,11 @@ export async function deleteClass(classId: string, joinCode: string, onProgress?
     await wipe([...(await sub('games', g.id, 'players')), ...(await sub('games', g.id, 'answers'))])
     await wipe([g])
   }
+  // 갤러리 (⭐ 포함)
+  for (const g of await sub('gallery')) {
+    await wipe(await sub('gallery', g.id, 'stars'))
+    await wipe([g])
+  }
   for (const name of ['students', 'attempts', 'progress', 'submissions', 'tree']) await wipe(await sub(name))
 
   // 이 학급으로 들어온 학생 연결 (학생 기기는 다음에 열면 입장 화면으로)

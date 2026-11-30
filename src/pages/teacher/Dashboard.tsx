@@ -3,6 +3,7 @@ import ClassTree from '../../components/ClassTree'
 import { db } from '../../lib/firebase'
 import { useTree } from '../../lib/tree'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { PixelCat } from '../../components/pixel'
 import { STAGE_LABEL } from '../../lib/types'
 import {
@@ -15,12 +16,13 @@ import {
   type ProgressRow,
   type StudentRow,
   type StudentSummary,
+  helpReasons,
 } from './classData'
 
 const ACTIVE_MS = 3 * 60_000 // 3분 안에 푼 기록이 있으면 '지금 공부 중'
 const TOTAL_WORDS = 293
 
-type Sort = 'number' | 'today' | 'low'
+type Sort = 'number' | 'today' | 'low' | 'help'
 
 /** 실시간 현황: 요약 타일 · 학생별 표 · 실시간 피드 · 어려운 낱말 */
 export default function Dashboard({
@@ -44,6 +46,15 @@ export default function Dashboard({
   const [open, setOpen] = useState<string | null>(null)
 
   const active = rows.filter((r) => now - r.lastAt < ACTIVE_MS).length
+  // 도움이 필요한 학생 🔴
+  const help = useMemo(() => {
+    const m = new Map<string, string[]>()
+    for (const r of rows) {
+      const why = helpReasons(r.id, today ?? [], now)
+      if (why.length) m.set(r.id, why)
+    }
+    return m
+  }, [rows, today, now])
   const todayFirst = rows.reduce((n, r) => n + r.todayFirst, 0)
   const todayOk = rows.reduce((n, r) => n + r.todayFirstOk, 0)
   const todayCount = rows.reduce((n, r) => n + r.todayCount, 0)
@@ -51,10 +62,11 @@ export default function Dashboard({
   const sorted = useMemo(() => {
     const r = [...rows]
     if (sort === 'today') r.sort((a, b) => b.todayCount - a.todayCount || a.number - b.number)
+    if (sort === 'help') r.sort((a, b) => (help.has(b.id) ? 1 : 0) - (help.has(a.id) ? 1 : 0) || a.number - b.number)
     if (sort === 'low')
       r.sort((a, b) => (pct(a.correct, a.correct + a.wrong) ?? 101) - (pct(b.correct, b.correct + b.wrong) ?? 101))
     return r
-  }, [rows, sort])
+  }, [rows, sort, help])
 
   if (!progress || !today) return <p className="font-pixel text-ink-soft">현황 불러오는 중…</p>
 
@@ -72,6 +84,26 @@ export default function Dashboard({
         />
       </div>
 
+      {/* 도움이 필요한 학생 */}
+      {help.size > 0 && (
+        <section className="rounded-2xl border-[3px] border-bad bg-bad-bg p-4 font-pixel">
+          <p className="text-lg text-bad">🔴 도움이 필요한 학생 {help.size}명</p>
+          <ul className="mt-2 flex flex-wrap gap-2 text-sm">
+            {rows
+              .filter((r) => help.has(r.id))
+              .map((r) => (
+                <li key={r.id} className="flex items-center gap-1.5 rounded-full border-2 border-ink bg-white px-2 py-1">
+                  <PixelCat color={r.cat} size={1} />
+                  <b>
+                    {r.number}. {r.nickname}
+                  </b>
+                  <span className="text-xs text-ink-soft">{help.get(r.id)!.join(' · ')}</span>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
+
       <TeacherTree classId={classId} />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
@@ -85,6 +117,7 @@ export default function Dashboard({
                   ['number', '번호순'],
                   ['today', '오늘 많이 푼 순'],
                   ['low', '정답률 낮은 순'],
+                  ['help', '🔴 도움 필요 먼저'],
                 ] as const
               ).map(([k, label]) => (
                 <button
@@ -125,6 +158,7 @@ export default function Dashboard({
                     <StudentLine
                       key={r.id}
                       r={r}
+                      help={help.get(r.id)}
                       now={now}
                       open={open === r.id}
                       onToggle={() => setOpen(open === r.id ? null : r.id)}
@@ -162,6 +196,7 @@ function Tile({ label, value, hint, live }: { label: string; value: string; hint
 
 function StudentLine({
   r,
+  help,
   now,
   open,
   onToggle,
@@ -169,6 +204,7 @@ function StudentLine({
   words,
 }: {
   r: StudentSummary
+  help?: string[]
   now: number
   open: boolean
   onToggle: () => void
@@ -191,6 +227,11 @@ function StudentLine({
             <span className="truncate">
               {r.number}. {r.nickname}
             </span>
+            {help && (
+              <span className="shrink-0 animate-pulse" title={help.join(' · ')}>
+                🔴
+              </span>
+            )}
           </div>
         </td>
         <td className="border-y-2 border-ink px-2">
@@ -426,6 +467,9 @@ function TeacherTree({ classId }: { classId: string }) {
             🎯 주간 목표 바꾸기
           </button>
         )}
+        <Link to={`/tree/${classId}`} className="pixel-btn sky px-3 py-1">
+          📺 TV로 크게
+        </Link>
         <span className="text-ink-soft">매주 월요일에 새로 자라요</span>
       </div>
     </ClassTree>

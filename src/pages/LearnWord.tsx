@@ -7,7 +7,7 @@ import { Mascot, Star, XpBar } from '../components/pixel'
 import WordCard from '../components/WordCard'
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore'
 import { db } from '../lib/firebase'
-import { recordAttempt, recordHanja, tracedHanja } from '../lib/learning'
+import { dueReviews, finishReview, recordAttempt, recordHanja, tracedHanja } from '../lib/learning'
 import { useStudent } from '../lib/student'
 import { STAGE_LABEL, STAGE_ORDER, type Item, type Word, type WordIndexEntry } from '../lib/types'
 
@@ -25,6 +25,7 @@ export default function LearnWord() {
   const [params] = useSearchParams()
   const startStage = params.get('stage') // 예: ?stage=활용 (선생님 '다시 써 볼까?' 링크)
   const randomVol = Number(params.get('random')) || null // 랜덤 익히기: 다음 낱말도 같은 권에서 무작위
+  const reviewStage = (Number(params.get('review')) || 0) as 0 | 1 | 2 // 복습: 채점 문항만 다시
   const { student, loading } = useStudent()
   const [word, setWord] = useState<Word | null>(null)
   const [items, setItems] = useState<Item[] | null>(null)
@@ -33,6 +34,7 @@ export default function LearnWord() {
   const [busy, setBusy] = useState(false)
   const [traced, setTraced] = useState<string[]>([]) // 이 낱말에서 따라 쓴 한자
   const [randomNext, setRandomNext] = useState<string | null>(null)
+  const [reviewDone, setReviewDone] = useState<null | { ok: boolean; next: { wordId: string; stage: 1 | 2 } | null }>(null)
 
   useEffect(() => {
     if (!db || !student) return
@@ -46,16 +48,31 @@ export default function LearnWord() {
       const list = it.docs
         .map((d) => ({ id: d.id, ...d.data() }) as Item)
         .filter(playable)
+        .filter((i) => !reviewStage || (i.type !== 'card' && i.type !== 'sentence_write'))
         .sort((a, b) => STAGE_ORDER.indexOf(a.stage as never) - STAGE_ORDER.indexOf(b.stage as never))
       setItems(list)
       setStep(Math.max(0, list.findIndex((i) => i.stage === startStage)))
       tracedHanja(student, wordId).then((t) => alive && setTraced(t))
       setResults([])
+      setReviewDone(null)
     })
     return () => {
       alive = false
     }
-  }, [wordId, student, startStage])
+  }, [wordId, student, startStage, reviewStage])
+
+  // 복습을 끝까지 풀면: 결과 저장 → 다음 복습 낱말 찾기
+  const finished = !!items && items.length > 0 && step >= items.length
+  useEffect(() => {
+    if (!finished || !reviewStage || !student || reviewDone) return
+    const ok = results.length > 0 && results.every(Boolean)
+    setReviewDone({ ok, next: null })
+    finishReview(student, wordId, ok, reviewStage === 2 ? 2 : 1)
+      .then(() => dueReviews(student))
+      .then((due) => setReviewDone({ ok, next: due.find((d) => d.wordId !== wordId) ?? null }))
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished, reviewStage])
 
   // 랜덤 익히기: 같은 권의 다른 낱말 하나를 미리 골라 둠
   useEffect(() => {
@@ -147,7 +164,17 @@ export default function LearnWord() {
           <p className="pixel-title sm mt-3 font-pixel text-lg">‘{word.headword}’ 공부 끝!</p>
 
           <Mascot color={student.cat} className="mt-8 w-full max-w-md text-left">
-            {scored > 0 ? (
+            {reviewStage ? (
+              reviewDone?.ok ? (
+                reviewStage === 2 ? (
+                  <>🎓 복습 완료! ‘{word.headword}’은(는) 이제 <b className="text-ok">오답 노트 졸업</b>이야!</>
+                ) : (
+                  <>🔁 1차 복습 성공! 며칠 뒤에 한 번 더 확인하면 졸업이야.</>
+                )
+              ) : (
+                <>아직 헷갈리는구나. 3일 뒤에 다시 복습하자 💪</>
+              )
+            ) : scored > 0 ? (
               <>
                 문제 {scored}개 중 <b className="text-ok">{correct}개</b>를 맞혔어!
                 {correct === scored ? ' 완벽해! 🌟' : ' 다시 하면 별을 모두 모을 수 있어.'}
@@ -167,7 +194,15 @@ export default function LearnWord() {
             >
               ↺ 다시 하기
             </button>
-            {randomVol && randomNext ? (
+            {reviewStage && reviewDone?.next ? (
+              <Link to={`/learn/${reviewDone.next.wordId}?review=${reviewDone.next.stage}`} className="pixel-btn go py-4 font-pixel text-xl">
+                🔁 다음 복습 ▶
+              </Link>
+            ) : reviewStage ? (
+              <Link to="/learn" className="pixel-btn go py-4 font-pixel text-xl">
+                복습 끝 · 목록으로
+              </Link>
+            ) : randomVol && randomNext ? (
               <Link to={`/learn/${randomNext}?random=${randomVol}`} className="pixel-btn go py-4 font-pixel text-xl">
                 🎲 다음 랜덤 낱말 ▶
               </Link>

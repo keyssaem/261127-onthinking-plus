@@ -12,7 +12,9 @@ import { db } from './firebase'
  * 문제 키: 'L2-044-골든벨' (뜻 → 낱말 4지선다) / 'L2-044-적용1#1' (장면 문장의 2번째 빈칸, 3지선다)
  */
 
-export type GameMode = 'bell' | 'sentence' | 'tug' | 'chosung'
+export type GameMode = 'bell' | 'sentence' | 'tug' | 'chosung' | 'hanja2mean' | 'mean2hanja'
+/** 탈락 없이 '맞히면 50점 + 빠를수록 최대 50점' 으로 겨루는 모드 */
+export const isSpeedMode = (m: GameMode) => m === 'chosung' || m === 'hanja2mean' || m === 'mean2hanja'
 export type BellStatus = 'lobby' | 'question' | 'reveal' | 'ended'
 export type BellReveal = {
   answer: number | null // 보기 번호 (초성 스피드는 null)
@@ -66,6 +68,18 @@ export const MODES: Record<GameMode, { emoji: string; name: string; desc: string
     name: '초성 스피드',
     desc: '초성과 뜻 힌트를 보고 낱말을 직접 입력',
     rules: ['예: ㄱㄴ + 뜻 → ‘가능’ 을 직접 써요.', '맞히면 50점 + 빨리 낼수록 최대 50점 더.', '탈락은 없어요. 띄어쓰기는 상관없어요.'],
+  },
+  hanja2mean: {
+    emoji: '漢',
+    name: '한자 → 뜻',
+    desc: '한자 낱말을 보고 알맞은 뜻 고르기',
+    rules: ['예: 可能 (可 옳을 가 · 能 능할 능) → ‘할 수 있거나 될 수 있음.’', '맞히면 50점 + 빨리 낼수록 최대 50점 더. 탈락은 없어요.'],
+  },
+  mean2hanja: {
+    emoji: '字',
+    name: '뜻 → 한자',
+    desc: '뜻과 예문을 보고 알맞은 한자 고르기',
+    rules: ['예: ‘할 수 있거나 될 수 있음.’ → 可能', '맞히면 50점 + 빨리 낼수록 최대 50점 더. 탈락은 없어요.'],
   },
 }
 
@@ -134,7 +148,7 @@ export function parseKey(key: string) {
   return { itemId, blank: b === undefined ? null : Number(b) }
 }
 
-type RawItem = { id: string; word_id: string; prompt: Record<string, unknown>; options: string[] }
+type RawItem = { id: string; word_id: string; type?: string; prompt: Record<string, unknown>; options: string[] }
 const itemCache = new Map<string, RawItem>()
 async function loadItem(itemId: string) {
   const hit = itemCache.get(itemId)
@@ -154,7 +168,13 @@ export type Question = {
   example?: string
   /** 문장 골든벨: 빈칸이 ★ 인 문장 */
   sentence?: string
+  /** 한자 → 뜻: 한자 낱말과 글자별 훈음 */
+  hanja?: string
+  gloss?: string[]
   options: string[]
+  /** 보기가 긴 뜻 문장 (한 줄에 하나) / 보기가 한자 */
+  longOptions?: boolean
+  hanjaOptions?: boolean
 }
 
 const BLANK = /\(\s*\)/g
@@ -182,9 +202,13 @@ export function useQuestion(key: string | undefined) {
       if (!alive || !it) return
       const p = it.prompt
       setQ(
-        blank === null
-          ? { key, wordId: it.word_id, definition: p.definition as string, example: p.example as string, options: it.options }
-          : { key, wordId: it.word_id, sentence: sentenceWithBlank(p.sentences as string[], blank), options: it.options },
+        it.type === 'hanja2mean'
+          ? { key, wordId: it.word_id, hanja: p.hanja as string, gloss: p.gloss as string[], options: it.options, longOptions: true }
+          : it.type === 'mean2hanja'
+            ? { key, wordId: it.word_id, definition: p.definition as string, example: p.example as string, options: it.options, hanjaOptions: true }
+            : blank === null
+              ? { key, wordId: it.word_id, definition: p.definition as string, example: p.example as string, options: it.options }
+              : { key, wordId: it.word_id, sentence: sentenceWithBlank(p.sentences as string[], blank), options: it.options },
       )
     })
     return () => {

@@ -20,6 +20,7 @@ import { PixelCat, Star } from '../../components/pixel'
 import { catOf } from '../../lib/types'
 import { joinUrl, useQr } from '../../components/JoinQr'
 import Rope from '../../components/Rope'
+import GamePrompt from '../../components/GamePrompt'
 import { auth, db } from '../../lib/firebase'
 import { growTree } from '../../lib/tree'
 import type { WordIndexEntry } from '../../lib/types'
@@ -28,6 +29,7 @@ import {
   OPTION_STYLE,
   TEAM,
   chosung,
+  isSpeedMode,
   correctFor,
   normalizeWord,
   useCountdown,
@@ -96,6 +98,10 @@ const shuffle = <T,>(a: T[]) => {
 
 /** 문제 고르기: 골든벨 문항(뜻→낱말) 또는 장면 문장 빈칸(검수 완료 먼저) */
 async function pickQuestions(mode: GameMode, vol: number, count: number) {
+  if (mode === 'hanja2mean' || mode === 'mean2hanja') {
+    const snap = await getDocs(query(collection(db!, 'items'), where('stage', '==', '한자퀴즈')))
+    return shuffle(snap.docs.filter((d) => d.data().vol === vol && d.data().type === mode).map((d) => d.id)).slice(0, count)
+  }
   if (mode !== 'sentence') {
     const snap = await getDocs(query(collection(db!, 'items'), where('stage', '==', '골든벨')))
     return shuffle(snap.docs.filter((d) => d.data().vol === vol).map((d) => d.id)).slice(0, count)
@@ -523,18 +529,8 @@ function Question({ classId, game, players, answers }: HostProps) {
       <section className="pixel-panel mt-4 p-6 text-center sm:p-10">
         {!q ? (
           <p className="font-pixel">문제 불러오는 중…</p>
-        ) : q.sentence ? (
-          <>
-            <p className="font-pixel text-sm text-ink-soft">★ 자리에 알맞은 낱말은?</p>
-            <p className="mt-3 text-3xl leading-snug font-bold sm:text-4xl">{q.sentence}</p>
-          </>
         ) : (
-          <>
-            <p className="font-pixel text-sm text-ink-soft">{game.mode === 'chosung' ? '초성과 뜻을 보고 낱말을 써요' : '이 뜻을 가진 낱말은?'}</p>
-            {game.mode === 'chosung' && <p className="pixel-title mt-3 font-pixel text-7xl tracking-[0.3em]">{game.hint}</p>}
-            <p className="mt-3 text-3xl leading-snug font-bold sm:text-4xl">{q.definition}</p>
-            {q.example && <p className="mt-4 font-pixel text-xl text-ink-soft">예) {q.example}</p>}
-          </>
+          <GamePrompt q={q} mode={game.mode} hint={game.hint} big />
         )}
         {isQuestion && <p className="pixel-title mt-4 font-pixel text-5xl">{Math.ceil(left)}</p>}
         {rv && game.mode === 'chosung' && (
@@ -545,7 +541,7 @@ function Question({ classId, game, players, answers }: HostProps) {
       </section>
 
       {q && game.mode !== 'chosung' && (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className={`mt-4 grid gap-3 ${q.longOptions ? '' : 'sm:grid-cols-2'}`}>
           {q.options.map((o, i) => {
             const isAns = rv && rv.answer === i
             return (
@@ -557,7 +553,7 @@ function Question({ classId, game, players, answers }: HostProps) {
                 <span className="relative grid h-12 w-12 shrink-0 place-items-center rounded-xl border-[3px] border-ink bg-white text-2xl">
                   {OPTION_STYLE[i].label}
                 </span>
-                <span className="relative flex-1">{o}</span>
+                <span className={`relative flex-1 ${q.longOptions ? 'text-xl leading-snug font-bold font-sans' : ''} ${q.hanjaOptions ? 'font-serif text-4xl tracking-widest' : ''}`}>{o}</span>
                 {rv && <span className="relative text-xl">{rv.counts[i]}명</span>}
                 {isAns && <span className="relative">⭕</span>}
               </div>
@@ -627,7 +623,7 @@ function Result({ game, players, onNew }: HostProps & { onNew: () => void }) {
   const m = MODES[game.mode]
   const top = useMemo(() => [...players].sort((a, b) => b.score - a.score).slice(0, 3).filter((p) => p.score > 0), [players])
   const winners = players.filter((p) => p.alive)
-  const unit = game.mode === 'chosung' ? '점' : '문제'
+  const unit = isSpeedMode(game.mode) ? '점' : '문제'
 
   return (
     <div className="text-center">
@@ -687,7 +683,7 @@ function Result({ game, players, onNew }: HostProps & { onNew: () => void }) {
 
       {game.mode !== 'tug' && top.length > 0 && (
         <section className="pixel-panel plain mx-auto mt-6 max-w-md p-5 font-pixel">
-          <h3 className="text-lg">⭐ {game.mode === 'chosung' ? '스피드 왕' : '가장 많이 맞힌 친구'}</h3>
+          <h3 className="text-lg">⭐ {isSpeedMode(game.mode) ? '스피드 왕' : '가장 많이 맞힌 친구'}</h3>
           <ol className="mt-3 space-y-1">
             {top.map((p, i) => (
               <li key={p.id} className={i === 0 ? 'text-xl' : ''}>

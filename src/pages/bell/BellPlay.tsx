@@ -4,11 +4,13 @@ import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/fires
 import Shell, { PlayerBadge, Spinner } from '../../components/Shell'
 import { Mascot, PixelCat, Star } from '../../components/pixel'
 import Rope from '../../components/Rope'
+import GamePrompt from '../../components/GamePrompt'
 import { db } from '../../lib/firebase'
 import { useStudent } from '../../lib/student'
 import {
   MODES,
   OPTION_STYLE,
+  isSpeedMode,
   TEAM,
   normalizeWord,
   useCountdown,
@@ -178,18 +180,8 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
       <section className="pixel-panel p-5 text-center">
         {!q ? (
           <p className="font-pixel">문제 불러오는 중…</p>
-        ) : q.sentence ? (
-          <>
-            <p className="font-pixel text-xs text-ink-soft">★ 자리에 알맞은 낱말은?</p>
-            <p className="mt-2 text-xl leading-snug font-bold">{q.sentence}</p>
-          </>
         ) : (
-          <>
-            <p className="font-pixel text-xs text-ink-soft">{game.mode === 'chosung' ? '초성과 뜻을 보고 낱말을 써요' : '이 뜻을 가진 낱말은?'}</p>
-            {game.mode === 'chosung' && <p className="pixel-title mt-2 font-pixel text-5xl tracking-[0.3em]">{game.hint}</p>}
-            <p className="mt-2 text-xl leading-snug font-bold">{q.definition}</p>
-            {q.example && <p className="mt-2 font-pixel text-ink-soft">예) {q.example}</p>}
-          </>
+          <GamePrompt q={q} mode={game.mode} hint={game.hint} />
         )}
       </section>
 
@@ -214,7 +206,7 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
       )}
 
       {q && game.mode !== 'chosung' && (
-        <div className={`mt-4 grid gap-3 ${q.options.length === 3 ? 'grid-cols-1' : 'grid-cols-2'}`}>
+        <div className={`mt-4 grid gap-3 ${q.options.length === 3 || q.longOptions ? 'grid-cols-1' : 'grid-cols-2'}`}>
           {q.options.map((o, i) => {
             const mine = picked === i
             const isAns = rv?.answer === i
@@ -227,7 +219,7 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
                 className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-2xl border-[3px] border-ink p-3 font-pixel text-2xl shadow-[0_5px_0_0_var(--color-ink)] active:translate-y-1 active:shadow-none disabled:cursor-default ${OPTION_STYLE[i].bg} ${dim ? 'opacity-35' : ''} ${mine ? 'ring-8 ring-ink/70' : ''} ${isAns ? 'pop ring-8 ring-star' : ''}`}
               >
                 <span className="text-sm">{OPTION_STYLE[i].label}</span>
-                {o}
+                <span className={q.longOptions ? 'font-sans text-base leading-snug font-bold' : q.hanjaOptions ? 'font-serif text-4xl tracking-widest' : ''}>{o}</span>
               </button>
             )
           })}
@@ -291,7 +283,7 @@ function Ended({ game, me }: { game: BellGame; me: BellPlayer | null }) {
             : `${m.emoji} ${m.name} 끝`}
       </h1>
       <p className="pixel-title sm font-pixel text-lg">
-        {game.mode === 'chosung' ? (
+        {isSpeedMode(game.mode) ? (
           <>
             내 점수 <b>{me?.score ?? 0}점</b>
           </>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { collection, doc, getDoc, getDocs, query as fsQuery, where } from 'firebase/firestore'
+import { collection, doc, getDoc, getDocs, onSnapshot, query as fsQuery, where } from 'firebase/firestore'
 import Shell, { PlayerBadge, Spinner } from '../components/Shell'
 import { Heart, Mascot, PixelCat, Star, XpBar } from '../components/pixel'
 import { auth, db } from '../lib/firebase'
@@ -11,9 +11,9 @@ import { useTree } from '../lib/tree'
 import ClassTree from '../components/ClassTree'
 import type { WordIndexEntry, WordProgress } from '../lib/types'
 
-type Filter = 'all' | 'todo' | 'doing' | 'done'
+type Filter = 'all' | 'todo' | 'doing' | 'done' | 'wrong'
 
-function statusOf(p?: WordProgress): Exclude<Filter, 'all'> {
+function statusOf(p?: WordProgress): Exclude<Filter, 'all' | 'wrong'> {
   if (!p) return 'todo'
   return p.correct >= 3 ? 'done' : 'doing'
 }
@@ -51,6 +51,7 @@ export default function WordList() {
           wrong: p.wrong ?? 0,
           last_seen: null,
           hanja: p.hanja ?? [],
+          review: p.review?.due ? { stage: p.review.stage, due: p.review.due.toMillis() } : null,
         }
       })
       setProgress(map)
@@ -63,7 +64,8 @@ export default function WordList() {
     return words.filter(
       (w) =>
         (q ? w.headword.includes(q) : w.book_vol === vol) &&
-        (filter === 'all' || statusOf(progress[w.id]) === filter),
+        (filter === 'all' ||
+          (filter === 'wrong' ? !!progress[w.id]?.review : statusOf(progress[w.id]) === filter)),
     )
   }, [words, vol, filter, query, progress])
 
@@ -83,6 +85,12 @@ export default function WordList() {
   const done = Object.values(progress).filter((p) => statusOf(p) === 'done').length
   const touched = Object.keys(progress).length
   const hanjaCount = Object.values(progress).reduce((n, p) => n + (p.hanja?.length ?? 0), 0)
+  const now = Date.now()
+  // 오답 노트: 복습 날짜가 지난 낱말 (가장 오래된 것부터)
+  const due = Object.values(progress)
+    .filter((p) => p.review && p.review.due <= now)
+    .sort((a, b) => a.review!.due - b.review!.due)
+  const wrongNote = Object.values(progress).filter((p) => p.review).length
   const cat = student.cat
 
   return (
@@ -123,8 +131,26 @@ export default function WordList() {
         </div>
       </section>
 
+      {/* 복습 알림 */}
+      {due.length > 0 ? (
+        <Link
+          to={`/learn/${due[0].word_id}?review=${due[0].review!.stage}`}
+          className="pixel-btn primary mt-6 flex w-full items-center justify-center gap-3 py-4 font-pixel text-xl sm:text-2xl"
+        >
+          🔁 복습할 낱말 {due.length}개 · 복습 시작 ▶
+        </Link>
+      ) : wrongNote > 0 ? (
+        <button
+          onClick={() => setFilter('wrong')}
+          className="mt-6 w-full rounded-2xl border-[3px] border-dashed border-ink/40 bg-white/70 p-3 text-center font-pixel text-sm text-ink-soft"
+        >
+          📕 오답 노트 {wrongNote}개 · 틀린 낱말은 3일 뒤, 7일 뒤에 복습 알림이 떠요
+        </button>
+      ) : null}
+
       {!student.guest && student.class_id && <BellBanner classId={student.class_id} />}
       {!student.guest && student.class_id && <StudentTree classId={student.class_id} />}
+      {!student.guest && student.class_id && <GalleryLink classId={student.class_id} />}
       {!student.guest && student.class_id && <TeacherReplies classId={student.class_id} words={words} />}
 
       {/* 권 · 필터 · 검색 */}
@@ -158,6 +184,7 @@ export default function WordList() {
           <option value="todo">아직 안 한 낱말</option>
           <option value="doing">공부 중</option>
           <option value="done">익힌 낱말</option>
+          <option value="wrong">📕 오답 노트</option>
         </select>
         <input
           value={query}
@@ -181,7 +208,14 @@ export default function WordList() {
                 >
                   <div className="flex items-center justify-between font-pixel text-xs text-ink-soft">
                     <span>No.{w.seq}</span>
-                    {st === 'done' ? <Star size={2} /> : st === 'doing' ? <Heart size={2} /> : null}
+                    <span className="flex items-center gap-1">
+                      {progress[w.id]?.review && (
+                        <span title="오답 노트 · 복습할 낱말" className={progress[w.id]!.review!.due <= now ? 'text-coral' : ''}>
+                          🔁
+                        </span>
+                      )}
+                      {st === 'done' ? <Star size={2} /> : st === 'doing' ? <Heart size={2} /> : null}
+                    </span>
                   </div>
                   <div className="mt-1 font-pixel text-2xl">{w.headword}</div>
                   <div className="text-sm text-ink-soft">{w.hanja}</div>
@@ -279,5 +313,20 @@ function StudentTree({ classId }: { classId: string }) {
     <div className="mt-6">
       <ClassTree count={count} goal={goal} size={4} />
     </div>
+  )
+}
+
+/** 우리 반 문장 갤러리 바로가기 (올라온 문장이 있을 때만) */
+function GalleryLink({ classId }: { classId: string }) {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (!db) return
+    return onSnapshot(collection(db, 'classes', classId, 'gallery'), (s) => setN(s.size), () => setN(0))
+  }, [classId])
+  if (!n) return null
+  return (
+    <Link to="/gallery" className="pixel-btn sky mt-4 flex w-full items-center justify-center gap-2 py-3 font-pixel text-lg">
+      🖼 우리 반 문장 갤러리 {n}개 · ⭐ 주러 가기 ▶
+    </Link>
   )
 }

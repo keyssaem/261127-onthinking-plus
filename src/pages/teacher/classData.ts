@@ -34,6 +34,8 @@ export type AttemptRow = {
   tryNo: number
   isCorrect: boolean | null
   at: number // ms
+  /** 낱말 카드 '알아요/몰라요' 응답 (그 밖의 문항은 null) */
+  card: '알아요' | '몰라요' | null
 }
 export type SubmissionRow = {
   id: string
@@ -125,6 +127,7 @@ export function useTodayAttempts(classId: string) {
             stage: a.stage,
             tryNo: a.tryNo,
             isCorrect: a.isCorrect ?? null,
+            card: a.response === '알아요' || a.response === '몰라요' ? a.response : null,
             at: ms(a.createdAt),
           }
         }),
@@ -240,4 +243,26 @@ export function useSummaries(
     }
     return [...by.values()]
   }, [students, progress, today])
+}
+
+/**
+ * 도움이 필요한 학생 🔴 (오늘 기록 기준)
+ *  - 최근 채점 문항 3개를 연달아 틀림, 또는 같은 낱말을 오늘 4번 이상 틀림
+ *  - 오늘 공부하다가 3분 넘게 멈춤 (마지막 기록 3~30분 전)
+ *  - 낱말 카드에서 '몰라요'가 70% 이상 (3장 이상)
+ */
+export function helpReasons(studentId: string, today: AttemptRow[], now: number): string[] {
+  const mine = today.filter((a) => a.studentId === studentId) // 최근 순
+  if (!mine.length) return []
+  const out: string[] = []
+  const graded = mine.filter((a) => a.isCorrect !== null)
+  const wrongBy = new Map<string, number>()
+  for (const a of graded) if (a.isCorrect === false) wrongBy.set(a.wordId, (wrongBy.get(a.wordId) ?? 0) + 1)
+  if ((graded.length >= 3 && graded.slice(0, 3).every((a) => a.isCorrect === false)) || [...wrongBy.values()].some((n) => n >= 4))
+    out.push('연속으로 틀려요')
+  const idle = now - mine[0].at
+  if (idle > 3 * 60_000 && idle < 30 * 60_000) out.push(`${Math.floor(idle / 60_000)}분째 멈춤`)
+  const cards = mine.filter((a) => a.card)
+  if (cards.length >= 3 && cards.filter((a) => a.card === '몰라요').length / cards.length >= 0.7) out.push("'몰라요'가 많아요")
+  return out
 }

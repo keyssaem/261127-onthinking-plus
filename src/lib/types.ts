@@ -55,6 +55,8 @@ export type WordProgress = {
   last_seen: string | null
   /** 따라 쓰기에 성공한 한자 */
   hanja?: string[]
+  /** 오답 노트: 복습 단계와 날짜(ms) */
+  review?: { stage: 1 | 2; due: number } | null
 }
 
 export const STAGE_ORDER = ['이해1', '이해2', '확장1', '확장2', '적용1', '적용2', '활용'] as const

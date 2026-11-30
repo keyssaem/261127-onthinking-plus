@@ -412,6 +412,13 @@ function ClassAdmin({
   return (
     <section className="max-w-xl space-y-6 font-pixel">
       <div>
+      <h4 className="mb-2">📄 학기말 성장 리포트</h4>
+      <p className="mb-2 text-sm text-ink-soft">학생별 익힌 낱말 · 한자 · 한 문장 · 게임 기록을 한 장씩 모아 인쇄하거나 PDF로 저장해요.</p>
+      <Link to={`/report/${cls.id}`} className="pixel-btn go inline-block px-4 py-2 text-sm">
+        📄 리포트 만들기
+      </Link>
+      </div>
+      <div>
       <h4 className="mb-2">✏️ 학급 이름 바꾸기</h4>
       <form onSubmit={rename} className="flex flex-wrap items-center gap-2">
         <input value={name} onChange={(e) => setName(e.target.value)} maxLength={20} className="pixel-input w-40 py-2" />

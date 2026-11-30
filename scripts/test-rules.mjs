@@ -8,7 +8,7 @@ import { initializeApp } from 'firebase/app'
 import { getAuth, signInAnonymously, signOut } from 'firebase/auth'
 import {
   getFirestore, doc, getDoc, setDoc, collection, serverTimestamp, setLogLevel, getDocs, query, where, increment,
-  writeBatch,
+  writeBatch, deleteDoc,
 } from 'firebase/firestore'
 
 setLogLevel('silent')
@@ -160,6 +160,29 @@ try {
   })
   await fake(false).catch(() => fake(true))
   await expectDeny('[골든벨] 2차 시도 꾸며 정답 읽기', () => getDoc(doc(db, 'answers', BELL)))
+  for (const HQ of ['L2-044-뜻한자', 'L2-044-한자뜻']) {
+    const fakeH = (isCorrect) => setDoc(doc(db, `classes/${CID}/attempts/${uid}__${HQ}__2`), {
+      uid, studentId: '3', itemId: HQ, wordId: 'L2-044', stage: '한자퀴즈', type: 'hanja', mode: 'solo',
+      tryNo: 2, response: [0], timeMs: 1, createdAt: serverTimestamp(), isCorrect,
+    })
+    await fakeH(false).catch(() => fakeH(true))
+    await expectDeny(`[한자 퀴즈] 2차 시도 꾸며 정답 읽기 (${HQ})`, () => getDoc(doc(db, 'answers', HQ)))
+  }
+
+  // ---------- 오답 노트 ----------
+  await expectAllow('[오답 노트] 복습 일정 저장', () =>
+    setDoc(doc(db, `classes/${CID}/progress/3__L2-044`), { studentId: '3', wordId: 'L2-044', review: { stage: 1, due: new Date() } }, { merge: true }))
+
+  // ---------- 한 문장 갤러리 ----------
+  const GAL = `classes/${CID}/gallery/s1`
+  await A.doc(GAL).set({ text: '가능한 일부터 해 보자.', wordId: 'L2-044', headword: '가능', at: new Date() })
+  await expectAllow('[갤러리] 문장 보기', () => getDocs(collection(db, `classes/${CID}/gallery`)))
+  await expectDeny('[갤러리] 학생이 문장 올리기', () => setDoc(doc(db, `classes/${CID}/gallery/s2`), { text: 'x' }))
+  await expectAllow('[갤러리] 내 ⭐ 주기', () => setDoc(doc(db, `${GAL}/stars/3`), { at: serverTimestamp() }))
+  await expectDeny('[갤러리] 친구 이름으로 ⭐', () => setDoc(doc(db, `${GAL}/stars/4`), { at: serverTimestamp() }))
+  await expectDeny('[갤러리] ⭐ 여러 개 담기', () => setDoc(doc(db, `${GAL}/stars/3`), { at: serverTimestamp(), n: 5 }))
+  await expectDeny('[갤러리] 없는 문장에 ⭐', () => setDoc(doc(db, `classes/${CID}/gallery/nope/stars/3`), { at: serverTimestamp() }))
+  await expectAllow('[갤러리] 내 ⭐ 취소', () => deleteDoc(doc(db, `${GAL}/stars/3`)))
   await A.doc(G).update({ startedAt: new Date(Date.now() - 60000) })
   await A.doc(`${G}/answers/3__0`).delete()
   await expectDeny('[골든벨] 시간 지난 답', () => setDoc(doc(db, `${G}/answers/3__0`), bellAns(0, 1)))
