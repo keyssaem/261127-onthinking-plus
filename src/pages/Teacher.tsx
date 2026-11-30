@@ -263,9 +263,9 @@ function NewClass({ uid, onCreated }: { uid: string; onCreated: (c: ClassRow) =>
   )
 }
 
-type Tab = 'live' | 'sentences' | 'roster'
+type Tab = 'live' | 'sentences' | 'roster' | 'admin'
 
-/** 학급 패널: 학급코드 + [실시간 현황 · 한 문장 검토 · 입장·명단] */
+/** 학급 패널: 학급코드 + [실시간 현황 · 한 문장 검토 · 입장·명단 · 학급 관리] */
 function ClassPanel({
   cls,
   onRenamed,
@@ -287,6 +287,7 @@ function ClassPanel({
     ['live', '📊 실시간 현황'],
     ['sentences', `✉️ 한 문장 검토${fresh ? ` (${fresh})` : ''}`],
     ['roster', `🎒 입장·명단 (${students.length})`],
+    ['admin', '⚙️ 학급 관리'],
   ]
 
   return (
@@ -319,11 +320,9 @@ function ClassPanel({
           <Dashboard classId={cls.id} className={cls.name} students={students} progress={progress} today={today} words={words} />
         )}
         {tab === 'sentences' && <Submissions classId={cls.id} rows={submissions} words={words} cats={Object.fromEntries(students.map((s) => [s.id, s.cat]))} />}
-        {tab === 'roster' && (
-          <>
-            <Roster cls={cls} students={students} />
-            <ClassAdmin cls={cls} studentCount={students.length} onRenamed={onRenamed} onDeleted={onDeleted} />
-          </>
+        {tab === 'roster' && <Roster cls={cls} students={students} />}
+        {tab === 'admin' && (
+          <ClassAdmin cls={cls} studentCount={students.length} onRenamed={onRenamed} onDeleted={onDeleted} />
         )}
       </div>
     </section>
@@ -411,8 +410,9 @@ function ClassAdmin({
   }
 
   return (
-    <section className="mt-8 border-t-[3px] border-dashed border-ink/30 pt-6 font-pixel">
-      <h4 className="mb-3">⚙️ 학급 관리</h4>
+    <section className="max-w-xl space-y-6 font-pixel">
+      <div>
+      <h4 className="mb-2">✏️ 학급 이름 바꾸기</h4>
       <form onSubmit={rename} className="flex flex-wrap items-center gap-2">
         <input value={name} onChange={(e) => setName(e.target.value)} maxLength={20} className="pixel-input w-40 py-2" />
         <button disabled={!name.trim() || name.trim() === cls.name} className="pixel-btn px-4 py-2 text-sm">
@@ -420,9 +420,13 @@ function ClassAdmin({
         </button>
       </form>
 
+      </div>
+      <div className="border-t-[3px] border-dashed border-ink/30 pt-5">
+      <h4 className="mb-1">🗑 학급 삭제</h4>
+      <p className="mb-3 text-sm text-ink-soft">잘못 만든 학급이나 끝난 학급을 지워요. 지우면 되돌릴 수 없어요.</p>
       {!open ? (
-        <button onClick={() => setOpen(true)} className="pixel-btn mt-4 px-4 py-2 text-sm text-bad">
-          🗑 이 학급 삭제…
+        <button onClick={() => setOpen(true)} className="pixel-btn px-4 py-2 text-sm text-bad">
+          🗑 ‘{cls.name}’ ({cls.joinCode}) 학급 삭제…
         </button>
       ) : (
         <div className="mt-4 rounded-2xl border-[3px] border-bad bg-bad-bg p-4 text-sm leading-relaxed">
@@ -455,6 +459,7 @@ function ClassAdmin({
           </div>
         </div>
       )}
+      </div>
     </section>
   )
 }
