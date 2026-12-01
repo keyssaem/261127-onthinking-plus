@@ -1,4 +1,4 @@
-// 단체 게임 문항 만들기: 골든벨(뜻+빈칸 예문 → 낱말) · 한자 퀴즈(한자→뜻, 뜻→한자) 4지선다
+// 단체 게임 문항 만들기: 골든벨(뜻+빈칸 예문 → 낱말) · 한자 퀴즈(한자→뜻, 뜻→한자) 4지선다 · OX 퀴즈
 // 사용법: npm run make:bell   (Firestore words 를 읽어 items/{낱말}-골든벨, answers/{…} 에 저장, 여러 번 실행해도 같은 결과)
 import { readFileSync } from 'node:fs'
 import { initializeApp, cert } from 'firebase-admin/app'
@@ -84,6 +84,23 @@ for (const w of withHanja) {
   })
 }
 
+// ---------- OX 퀴즈: '‘낱말’의 뜻은 ‘…’이다' 가 맞으면 O (절반은 같은 권 다른 낱말의 뜻) ----------
+for (const w of words) {
+  const stem = stemOf(w.headword)
+  const truth = rand() < 0.5
+  const other = shuffle(words.filter((o) => o.book_vol === w.book_vol && o.headword !== w.headword && !o.senses[0].definition.includes(stem)))[0]
+  const def = (truth ? w.senses[0].definition : mask(other.senses[0].definition, stemOf(other.headword))).replace(/.$/, '')
+  items.push({
+    id: `${w.id}-OX`,
+    data: {
+      word_id: w.id, vol: w.book_vol, stage: '게임OX', type: 'ox',
+      prompt: { headword: w.headword, statement: `‘${w.headword}’의 뜻은 ‘${def}’이다.` },
+      options: ['⭕ 맞아요', '❌ 아니에요'], answer_ready: true, verified: false,
+    },
+    answer: [truth ? 0 : 1],
+  })
+}
+
 for (let i = 0; i < items.length; i += 200) {
   const b = db.batch()
   for (const it of items.slice(i, i + 200)) {
@@ -93,7 +110,9 @@ for (let i = 0; i < items.length; i += 200) {
   await b.commit()
 }
 const bell = items.filter((x) => x.data.stage === '골든벨')
-console.log(`✔ 한자 퀴즈 문항 ${items.length - bell.length}개 (한자→뜻·뜻→한자 각 ${withHanja.length})`)
+const ox = items.filter((x) => x.data.stage === '게임OX')
+console.log(`✔ OX 문항 ${ox.length}개 (O ${ox.filter((x) => x.answer[0] === 0).length} · X ${ox.filter((x) => x.answer[0] === 1).length})`)
+console.log(`✔ 한자 퀴즈 문항 ${items.length - bell.length - ox.length}개 (한자→뜻·뜻→한자 각 ${withHanja.length})`)
 console.log(`✔ 골든벨 문항 ${bell.length}개 (1권 ${bell.filter((x) => x.data.vol === 1).length} · 2권 ${bell.filter((x) => x.data.vol === 2).length} · 3권 ${bell.filter((x) => x.data.vol === 3).length})`)
 console.log('예:', JSON.stringify(items[0].data.prompt), items[0].data.options, '정답', items[0].answer)
 process.exit(0)

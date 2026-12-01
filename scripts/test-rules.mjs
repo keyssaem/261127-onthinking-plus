@@ -160,7 +160,7 @@ try {
   })
   await fake(false).catch(() => fake(true))
   await expectDeny('[골든벨] 2차 시도 꾸며 정답 읽기', () => getDoc(doc(db, 'answers', BELL)))
-  for (const HQ of ['L2-044-뜻한자', 'L2-044-한자뜻']) {
+  for (const HQ of ['L2-044-뜻한자', 'L2-044-한자뜻', 'L2-044-OX']) {
     const fakeH = (isCorrect) => setDoc(doc(db, `classes/${CID}/attempts/${uid}__${HQ}__2`), {
       uid, studentId: '3', itemId: HQ, wordId: 'L2-044', stage: '한자퀴즈', type: 'hanja', mode: 'solo',
       tryNo: 2, response: [0], timeMs: 1, createdAt: serverTimestamp(), isCorrect,

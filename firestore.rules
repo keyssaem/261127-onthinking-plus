@@ -84,8 +84,8 @@ service cloud.firestore {
     match /answers/{itemId} {
       // 단체 게임 문항(골든벨·한자 퀴즈) 정답은 교사(진행 화면)만 — 학생이 2차 시도 기록을 꾸며 미리 보는 것 방지
       allow get: if isTeacher() || isAdmin()
-        || (!itemId.matches('.*-(골든벨|한자뜻|뜻한자)$') && signedIn() && exists(/databases/$(database)/documents/guests/$(request.auth.uid)/attempts/$(request.auth.uid + '__' + itemId + '__2')))
-        || (!itemId.matches('.*-(골든벨|한자뜻|뜻한자)$') && hasMember()
+        || (!itemId.matches('.*-(골든벨|한자뜻|뜻한자|OX)$') && signedIn() && exists(/databases/$(database)/documents/guests/$(request.auth.uid)/attempts/$(request.auth.uid + '__' + itemId + '__2')))
+        || (!itemId.matches('.*-(골든벨|한자뜻|뜻한자|OX)$') && hasMember()
             && exists(/databases/$(database)/documents/classes/$(me().classId)/attempts/$(request.auth.uid + '__' + itemId + '__2')));
       allow list: if false;
       allow create, update: if isAdmin()

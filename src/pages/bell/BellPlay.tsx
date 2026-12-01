@@ -2,15 +2,18 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore'
 import Shell, { PlayerBadge, Spinner } from '../../components/Shell'
-import { Mascot, PixelCat, Star } from '../../components/pixel'
+import { Hearts, Mascot, PixelCat, Star } from '../../components/pixel'
 import Rope from '../../components/Rope'
 import GamePrompt from '../../components/GamePrompt'
+import { BossBar, BossMonster, Chest } from '../../components/GameExtras'
 import { db } from '../../lib/firebase'
 import { useStudent } from '../../lib/student'
 import {
   MODES,
   OPTION_STYLE,
   isSpeedMode,
+  isSurvival,
+  START_HEARTS,
   TEAM,
   normalizeWord,
   useCountdown,
@@ -116,7 +119,7 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const answerRef = doc(db!, 'classes', classId, 'games', game.id, 'answers', `${student.id}__${game.qIndex}`)
-  const elim = game.mode === 'bell' || game.mode === 'sentence'
+  const elim = isSurvival(game.mode)
 
   // 새로고침해도 이미 낸 답 보이기
   useEffect(() => {
@@ -157,7 +160,12 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
           {MODES[game.mode].emoji} 문제 {game.qIndex + 1}/{game.questions.length}
         </span>
         {elim ? (
-          <span className={`pixel-chip ${alive ? 'bg-ok-bg' : 'bg-[#eee]'}`}>{alive ? '🙋 도전 중' : '📣 응원단'}</span>
+          <span className={`pixel-chip flex items-center gap-1 ${alive ? 'bg-ok-bg' : 'bg-[#eee]'}`}>
+            {alive ? '🙋 도전 중' : '📣 응원단'}
+            {game.mode === 'heart' && alive && <Hearts total={START_HEARTS} left={me?.hearts ?? START_HEARTS} size={2} />}
+          </span>
+        ) : game.mode === 'boss' ? (
+          <span className="pixel-chip">🤝 우리 반 · 공격 {me?.score ?? 0}번</span>
         ) : game.mode === 'tug' ? (
           team !== undefined && <span className={`pixel-chip ${TEAM[team].bg}`}>{TEAM[team].name}</span>
         ) : (
@@ -165,6 +173,14 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
         )}
       </div>
 
+      {game.mode === 'boss' && (
+        <div className="pixel-panel plain mb-3 flex items-center gap-3 p-3">
+          <BossMonster hp={game.bossHp} max={game.bossMax} size={3} hit={!!rv?.damage} />
+          <div className="flex-1">
+            <BossBar hp={game.bossHp} max={game.bossMax} />
+          </div>
+        </div>
+      )}
       {game.mode === 'tug' && (
         <div className="pixel-panel plain mb-3 p-3">
           <Rope rope={game.rope} teamScore={game.teamScore} />
@@ -240,12 +256,28 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
               <b className="text-bad">{picked === null ? '⏰ 시간이 지났어요. ' : '❌ 아쉬워요. '}</b>
             )}
             {game.mode === 'chosung' && <>정답은 ‘{rv.answerText}’. </>}
-            {elim
+            {game.mode === 'heart'
+              ? rv.saved
+                ? '모두 틀려서 이번엔 아무도 하트를 잃지 않아요!'
+                : alive
+                  ? right
+                    ? '하트를 지켰어요! 💪'
+                    : `하트 하나를 잃었어요. 남은 하트 ${me?.hearts ?? START_HEARTS}개!`
+                  : '하트를 다 썼지만 응원단으로 계속 풀 수 있어요. 패자부활을 기다려요!'
+              : elim
               ? rv.saved
                 ? '모두 틀려서 이번엔 아무도 탈락하지 않아요!'
                 : alive
                   ? '살아남았어요! 다음 문제도 힘내요 💪'
                   : '탈락했지만 응원단으로 계속 풀 수 있어요. 패자부활을 기다려요!'
+              : game.mode === 'boss'
+                ? right
+                  ? '💥 공격 성공! 몬스터 체력이 줄었어요!'
+                  : '친구들이 공격하고 있어요. 다음엔 함께 공격해요!'
+              : game.mode === 'treasure'
+                ? right && me?.lastBox
+                  ? `🎁 상자 열기! ${me.lastBox} → 지금 ${me.score}점`
+                  : '다음 문제를 맞혀 상자를 열어요!'
               : game.mode === 'tug'
                 ? right
                   ? '우리 팀 쪽으로 줄을 당겼어요! 💪'
@@ -255,6 +287,12 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
                   : '다음 문제에서 만회해요!'}
           </Mascot>
         ) : null}
+        {rv && game.mode === 'treasure' && right && me?.lastBox && (
+          <div className="pop mt-3 flex flex-col items-center font-pixel">
+            <Chest size={6} open />
+            <span className="mt-1 text-4xl text-coral">{me.lastBox}</span>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -262,8 +300,14 @@ function Round({ game, me, classId, student }: { game: BellGame; me: BellPlayer 
 
 function Ended({ game, me }: { game: BellGame; me: BellPlayer | null }) {
   const m = MODES[game.mode]
-  const elim = game.mode === 'bell' || game.mode === 'sentence'
-  const won = elim ? !!me?.alive : game.mode === 'tug' ? me?.team !== undefined && me.team === game.winner : false
+  const elim = isSurvival(game.mode)
+  const won = elim
+    ? !!me?.alive
+    : game.mode === 'tug'
+      ? me?.team !== undefined && me.team === game.winner
+      : game.mode === 'boss'
+        ? game.winner === 1
+        : false
   return (
     <div className="flex flex-col items-center gap-5 pt-4 text-center">
       {won && (
@@ -274,16 +318,20 @@ function Ended({ game, me }: { game: BellGame; me: BellPlayer | null }) {
         </div>
       )}
       <h1 className="pixel-title font-pixel text-5xl leading-tight">
-        {game.mode === 'tug'
+        {game.mode === 'boss'
+          ? won
+            ? '👾 몬스터를 물리쳤다!'
+            : '👾 아쉽게 놓쳤어요'
+          : game.mode === 'tug'
           ? game.winner === null
             ? '🤝 무승부!'
             : `${TEAM[game.winner].emoji} ${TEAM[game.winner].name} 승리!`
           : won
-            ? '🔔 골든벨!'
+            ? game.mode === 'bell' ? '🔔 골든벨!' : '🏅 끝까지 살아남았어요!'
             : `${m.emoji} ${m.name} 끝`}
       </h1>
       <p className="pixel-title sm font-pixel text-lg">
-        {isSpeedMode(game.mode) ? (
+        {isSpeedMode(game.mode) || game.mode === 'treasure' ? (
           <>
             내 점수 <b>{me?.score ?? 0}점</b>
           </>
@@ -295,7 +343,9 @@ function Ended({ game, me }: { game: BellGame; me: BellPlayer | null }) {
       </p>
       <Mascot color="cream" size={4} className="w-full max-w-md text-left">
         {won
-          ? game.mode === 'tug'
+          ? game.mode === 'boss'
+            ? '반 친구들과 힘을 모아 이겼어! 🎉'
+            : game.mode === 'tug'
             ? '우리 팀이 이겼어! 다 같이 힘을 모은 덕분이야 🎉'
             : '끝까지 살아남았어! 정말 대단해 🌟'
           : '맞힌 만큼 우리 반 나무가 자랐어 🌳 틀린 낱말은 낱말 목록에서 다시 공부해 보자!'}

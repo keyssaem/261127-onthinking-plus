@@ -16,10 +16,11 @@ import {
   writeBatch,
 } from 'firebase/firestore'
 import Shell, { Spinner } from '../../components/Shell'
-import { PixelCat, Star } from '../../components/pixel'
+import { Hearts, PixelCat, Star } from '../../components/pixel'
 import { catOf } from '../../lib/types'
 import { joinUrl, useQr } from '../../components/JoinQr'
 import Rope from '../../components/Rope'
+import { BossBar, BossMonster, Chest } from '../../components/GameExtras'
 import GamePrompt from '../../components/GamePrompt'
 import { auth, db } from '../../lib/firebase'
 import { growTree } from '../../lib/tree'
@@ -30,6 +31,12 @@ import {
   TEAM,
   chosung,
   isSpeedMode,
+  eliminates,
+  isSurvival,
+  openBox,
+  MODE_GROUPS,
+  SOURCE,
+  START_HEARTS,
   correctFor,
   normalizeWord,
   useCountdown,
@@ -98,24 +105,25 @@ const shuffle = <T,>(a: T[]) => {
 
 /** 문제 고르기: 골든벨 문항(뜻→낱말) 또는 장면 문장 빈칸(검수 완료 먼저) */
 async function pickQuestions(mode: GameMode, vol: number, count: number) {
-  if (mode === 'hanja2mean' || mode === 'mean2hanja') {
-    const snap = await getDocs(query(collection(db!, 'items'), where('stage', '==', '한자퀴즈')))
-    return shuffle(snap.docs.filter((d) => d.data().vol === vol && d.data().type === mode).map((d) => d.id)).slice(0, count)
+  const src = SOURCE[mode]
+  if (!src.blanks) {
+    // 게임 전용 문항 (골든벨 · 한자 퀴즈 · OX): vol 필드로 권 고르기
+    const snap = await getDocs(query(collection(db!, 'items'), where('stage', '==', src.stage)))
+    return shuffle(snap.docs.filter((d) => d.data().vol === vol && (!src.type || d.data().type === src.type)).map((d) => d.id)).slice(0, count)
   }
-  if (mode !== 'sentence') {
-    const snap = await getDocs(query(collection(db!, 'items'), where('stage', '==', '골든벨')))
-    return shuffle(snap.docs.filter((d) => d.data().vol === vol).map((d) => d.id)).slice(0, count)
-  }
+  // 교재 문항의 빈칸 하나씩 (장면 문장 · 비슷한 말 · 글 빈칸), 검수 완료 먼저
   const [idx, snap] = await Promise.all([
     getDoc(doc(db!, 'meta', 'wordIndexL2')),
-    getDocs(query(collection(db!, 'items'), where('stage', '==', '적용1'))),
+    getDocs(query(collection(db!, 'items'), where('stage', '==', src.stage))),
   ])
   const volOf = new Map(((idx.data()?.words ?? []) as WordIndexEntry[]).map((w) => [w.id, w.book_vol]))
   const ready = snap.docs.filter((d) => d.data().answer_ready && volOf.get(d.data().word_id) === vol)
   const verified = shuffle(ready.filter((d) => d.data().verified))
   const rest = shuffle(ready.filter((d) => !d.data().verified))
   return [...verified, ...rest].slice(0, count).map((d) => {
-    const n = (d.data().options as string[]).length
+    const p = d.data().prompt as { sentences?: string[]; blanks?: string[] }
+    // 비슷한 말은 문장 수, 빈칸 문제는 빈칸 수만큼 중에서
+    const n = mode === 'synonym' ? (p.sentences?.length ?? 1) : (d.data().answer_ready ? (p.blanks?.length ?? (d.data().options as string[]).length) : 1)
     return `${d.id}#${Math.floor(Math.random() * n)}`
   })
 }
@@ -149,6 +157,8 @@ function Setup({ classId, className }: { classId: string; className: string }) {
         rope: 0,
         teamScore: [0, 0],
         winner: null,
+        bossMax: 0,
+        bossHp: 0,
         createdAt: serverTimestamp(),
       })
       b.update(doc(db!, 'classes', classId), { liveGame: ref.id })
@@ -171,20 +181,25 @@ function Setup({ classId, className }: { classId: string; className: string }) {
       <h1 className="pixel-title text-center font-pixel text-5xl">🎮 단체 게임</h1>
       <p className="pixel-title sm mt-3 text-center font-pixel">{className}</p>
 
-      <div className="mt-8 grid gap-3 sm:grid-cols-2">
-        {(Object.keys(MODES) as GameMode[]).map((k) => (
-          <button
-            key={k}
-            onClick={() => setMode(k)}
-            className={`pixel-panel plain p-4 text-left ${mode === k ? 'ring-8 ring-star' : 'opacity-80 hover:opacity-100'}`}
-          >
-            <p className="font-pixel text-2xl">
-              {MODES[k].emoji} {MODES[k].name}
-            </p>
-            <p className="mt-1 font-pixel text-sm text-ink-soft">{MODES[k].desc}</p>
-          </button>
-        ))}
-      </div>
+      {MODE_GROUPS.map((g) => (
+        <div key={g.title} className="mt-6">
+          <h2 className="pixel-title sm mb-2 font-pixel text-lg">{g.title}</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {g.modes.map((k) => (
+              <button
+                key={k}
+                onClick={() => setMode(k)}
+                className={`pixel-panel plain p-4 text-left ${mode === k ? 'ring-8 ring-star' : 'opacity-80 hover:opacity-100'}`}
+              >
+                <p className="font-pixel text-2xl">
+                  {MODES[k].emoji} {MODES[k].name}
+                </p>
+                <p className="mt-1 font-pixel text-sm text-ink-soft">{MODES[k].desc}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
 
       <section className="pixel-panel mt-6 space-y-6 p-6 font-pixel">
         <div>
@@ -230,7 +245,6 @@ type Ans = { response: number | string; at: number }
 type HostProps = { classId: string; game: BellGame; players: BellPlayer[]; answers: Record<string, Ans> }
 const gameRef = (classId: string, gameId: string) => doc(db!, 'classes', classId, 'games', gameId)
 const playerRef = (classId: string, gameId: string, id: string) => doc(db!, 'classes', classId, 'games', gameId, 'players', id)
-const eliminates = (m: GameMode) => m === 'bell' || m === 'sentence'
 
 async function endGame(classId: string, game: BellGame) {
   const b = writeBatch(db!)
@@ -238,6 +252,7 @@ async function endGame(classId: string, game: BellGame) {
     status: 'ended',
     endedAt: serverTimestamp(),
     ...(game.mode === 'tug' ? { winner: game.rope > 0 ? 1 : game.rope < 0 ? 0 : null } : {}),
+    ...(game.mode === 'boss' ? { winner: game.bossHp <= 0 ? 1 : 0 } : {}),
   })
   b.update(doc(db!, 'classes', classId), { liveGame: deleteField() })
   await b.commit()
@@ -356,6 +371,11 @@ function Lobby({ classId, game, players, cls }: HostProps & { cls: { name: strin
   async function start() {
     setBusy(true)
     if (game.mode === 'tug') await assignTeams(classId, game, players)
+    if (game.mode === 'boss') {
+      // 모두 60% 정도 맞히면 이기도록
+      const hp = Math.max(5, Math.round(players.length * game.questions.length * 0.6))
+      await updateDoc(gameRef(classId, game.id), { bossMax: hp, bossHp: hp })
+    }
     await openQuestion(classId, game, 0)
   }
 
@@ -392,6 +412,11 @@ function Lobby({ classId, game, players, cls }: HostProps & { cls: { name: strin
           {!players.length && <li className="col-span-full py-10 text-center font-pixel text-ink-soft">친구들을 기다리는 중…</li>}
         </ul>
         {game.mode === 'tug' && <p className="mt-2 font-pixel text-sm text-ink-soft">START 를 누르면 정답률에 맞춰 두 팀을 고르게 나눠요.</p>}
+        {game.mode === 'boss' && (
+          <p className="mt-2 font-pixel text-sm text-ink-soft">
+            START 를 누르면 몬스터 체력이 정해져요 (지금 인원이면 ❤ {Math.max(5, Math.round(players.length * game.questions.length * 0.6))}).
+          </p>
+        )}
         <button onClick={start} disabled={!players.length || busy} className="pixel-btn go mt-4 py-5 font-pixel text-3xl">
           START ▶
         </button>
@@ -406,8 +431,10 @@ function Question({ classId, game, players, answers }: HostProps) {
   const [correct, setCorrect] = useState<{ index: number; text: string } | null>(null)
   const revealing = useRef(false)
   const isQuestion = game.status === 'question'
+  const rv = game.reveal
   const left = useCountdown(game.startedAt, game.limitSec, isQuestion)
   const elim = eliminates(game.mode)
+  const survival = isSurvival(game.mode)
 
   useEffect(() => {
     setCorrect(null)
@@ -415,7 +442,7 @@ function Question({ classId, game, players, answers }: HostProps) {
     correctFor(key).then(setCorrect)
   }, [key])
 
-  const inPlay = elim ? players.filter((p) => p.alive) : players
+  const inPlay = survival ? players.filter((p) => p.alive) : players
   const answered = inPlay.filter((p) => answers[p.id] !== undefined).length
   const allIn = inPlay.length > 0 && answered === inPlay.length
 
@@ -433,7 +460,8 @@ function Question({ classId, game, players, answers }: HostProps) {
     for (const a of Object.values(answers)) if (typeof a.response === 'number' && a.response >= 0 && a.response <= 3) counts[a.response]++
     const right = players.filter(isRight)
     const b = writeBatch(db!)
-    const upd = (p: BellPlayer, v: { score?: number; alive?: boolean }) => b.update(playerRef(classId, game.id, p.id), v)
+    const upd = (p: BellPlayer, v: { score?: number; alive?: boolean; hearts?: number; lastBox?: string | null }) =>
+      b.update(playerRef(classId, game.id, p.id), v)
     const reveal: Record<string, unknown> = { answer: game.mode === 'chosung' ? null : correct.index, answerText: correct.text, counts, out: 0, saved: false }
     const gameUpd: { [k: string]: unknown } = { status: 'reveal' }
 
@@ -447,6 +475,35 @@ function Question({ classId, game, players, answers }: HostProps) {
         else if (out.includes(p)) upd(p, { alive: false })
       }
       Object.assign(reveal, { out: out.length, saved })
+    } else if (game.mode === 'heart') {
+      // 하트 서바이벌: 틀리면 하트 -1, 0이 되면 응원단 (모두 틀리면 아무도 안 잃음)
+      const alive = players.filter((p) => p.alive)
+      const saved = alive.length > 0 && !alive.some(isRight)
+      let hurt = 0
+      let out = 0
+      for (const p of players) {
+        if (isRight(p)) upd(p, { score: p.score + 1 })
+        else if (p.alive && !saved) {
+          const h = (p.hearts ?? START_HEARTS) - 1
+          hurt++
+          if (h <= 0) out++
+          upd(p, { hearts: Math.max(0, h), ...(h <= 0 ? { alive: false } : {}) })
+        }
+      }
+      Object.assign(reveal, { hurt, out, saved })
+    } else if (game.mode === 'treasure') {
+      // 보물 상자: 맞힌 친구마다 상자 하나
+      for (const p of players) {
+        if (isRight(p)) {
+          const box = openBox()
+          upd(p, { score: box.apply(p.score), lastBox: box.label })
+        } else if (p.lastBox) upd(p, { lastBox: null })
+      }
+    } else if (game.mode === 'boss') {
+      // 협동 보스전: 맞힌 사람 수만큼 피해
+      for (const p of right) upd(p, { score: p.score + 1 })
+      Object.assign(reveal, { damage: right.length })
+      gameUpd.bossHp = Math.max(0, game.bossHp - right.length)
     } else if (game.mode === 'tug') {
       const tr: [number, number] = [0, 0]
       const size: [number, number] = [0, 0]
@@ -486,14 +543,15 @@ function Question({ classId, game, players, answers }: HostProps) {
   }, [isQuestion, left <= 0, allIn, correct])
 
   const tugDone = game.mode === 'tug' && Math.abs(game.rope) >= 100
-  const last = game.qIndex >= game.questions.length - 1 || tugDone
+  const bossDown = game.mode === 'boss' && game.status === 'reveal' && game.bossHp <= 0
+  const last = game.qIndex >= game.questions.length - 1 || tugDone || bossDown
   const next = () => (last ? endGame(classId, game) : openQuestion(classId, game, game.qIndex + 1))
   const revive = async () => {
     const b = writeBatch(db!)
-    for (const p of players.filter((x) => !x.alive)) b.update(playerRef(classId, game.id, p.id), { alive: true })
+    for (const p of players.filter((x) => !x.alive || (game.mode === 'heart' && (x.hearts ?? START_HEARTS) < START_HEARTS)))
+      b.update(playerRef(classId, game.id, p.id), { alive: true, ...(game.mode === 'heart' ? { hearts: START_HEARTS } : {}) })
     await b.commit()
   }
-  const rv = game.reveal
   const total = rv ? rv.counts.reduce((a, b) => a + b, 0) : 0
   const m = MODES[game.mode]
 
@@ -503,7 +561,7 @@ function Question({ classId, game, players, answers }: HostProps) {
         <span className="pixel-chip text-base">
           {m.emoji} {m.name} · {game.vol}권 · 문제 {game.qIndex + 1}/{game.questions.length}
         </span>
-        {elim && <span className="pixel-chip text-base">🙋 살아남은 친구 {inPlay.length}명</span>}
+        {survival && <span className="pixel-chip text-base">🙋 살아남은 친구 {inPlay.length}명</span>}
         {isQuestion && (
           <span className="pixel-chip text-base">
             ✉️ 답 {answered}/{inPlay.length}
@@ -517,6 +575,15 @@ function Question({ classId, game, players, answers }: HostProps) {
       {game.mode === 'tug' && (
         <div className="pixel-panel plain mt-4 p-4">
           <Rope rope={game.rope} teamScore={game.teamScore} big />
+        </div>
+      )}
+      {game.mode === 'boss' && (
+        <div className="pixel-panel plain mt-4 flex items-center gap-6 p-4">
+          <BossMonster hp={game.bossHp} max={game.bossMax} size={7} hit={!!rv?.damage} />
+          <div className="flex-1">
+            <BossBar hp={game.bossHp} max={game.bossMax} big />
+            {rv?.damage ? <p className="pop mt-2 font-pixel text-2xl text-heart">💥 -{rv.damage}!</p> : null}
+          </div>
         </div>
       )}
 
@@ -571,13 +638,27 @@ function Question({ classId, game, players, answers }: HostProps) {
                 : rv.out
                   ? `이번에 ${rv.out}명 탈락 · 남은 친구 ${inPlay.length}명`
                   : '🎉 모두 살아남았어요!'
+              : game.mode === 'heart'
+                ? rv.saved
+                  ? '😮 모두 틀려서 이번엔 아무도 하트를 잃지 않아요!'
+                  : rv.hurt
+                    ? `💔 ${rv.hurt}명이 하트를 잃었어요${rv.out ? ` · ${rv.out}명은 응원단으로` : ''} · 남은 친구 ${inPlay.length}명`
+                    : '🎉 모두 맞혔어요!'
+              : game.mode === 'boss'
+                ? bossDown
+                  ? '🎉 낱말 몬스터를 물리쳤어요!'
+                  : `💥 ${rv.damage ?? 0}명이 공격! 몬스터 체력 ${game.bossHp} 남음`
+              : game.mode === 'treasure'
+                ? players.some((p) => p.lastBox)
+                  ? '🎁 맞힌 친구들이 보물 상자를 열었어요!'
+                  : '이번엔 맞힌 친구가 없어요. 다음 상자를 노려요!'
               : game.mode === 'tug'
                 ? `${TEAM[0].name} ${rv.teamRight?.[0] ?? 0}명 · ${TEAM[1].name} ${rv.teamRight?.[1] ?? 0}명 정답!${tugDone ? ' 줄이 끝까지 왔어요!' : ''}`
                 : rv.fastest
                   ? `⚡ 가장 빨리 맞힌 친구: ${rv.fastest}`
                   : '이번엔 맞힌 친구가 없어요. 다음 문제 도전!'}
           </p>
-          {elim && players.some((p) => !p.alive) && (
+          {survival && players.some((p) => !p.alive || (game.mode === 'heart' && (p.hearts ?? START_HEARTS) < START_HEARTS)) && (
             <button onClick={revive} className="pixel-btn sky px-5 py-4 font-pixel text-lg">
               🔁 패자부활
             </button>
@@ -586,6 +667,19 @@ function Question({ classId, game, players, answers }: HostProps) {
             {last ? '결과 보기 ▶' : '다음 문제 ▶'}
           </button>
         </div>
+      )}
+      {rv && game.mode === 'treasure' && players.some((p) => p.lastBox) && (
+        <ul className="mt-4 flex flex-wrap justify-center gap-4">
+          {players
+            .filter((p) => p.lastBox)
+            .map((p) => (
+              <li key={p.id} className="pop flex flex-col items-center font-pixel">
+                <Chest size={4} open />
+                <span className="mt-1 text-xl text-coral">{p.lastBox}</span>
+                <span className="text-sm">{p.nickname}</span>
+              </li>
+            ))}
+        </ul>
       )}
       {isQuestion && (
         <div className="mt-6 text-right">
@@ -607,11 +701,12 @@ function PlayerStrip({ game, players, answers }: { game: BellGame; players: Bell
       {players.map((p) => (
         <li
           key={p.id}
-          className={`flex items-center gap-1 rounded-full border-2 border-ink px-2 py-0.5 font-pixel text-xs ${game.mode === 'tug' && p.team !== undefined ? TEAM[p.team].bg : 'bg-white'} ${eliminates(game.mode) && !p.alive ? 'opacity-40' : ''}`}
+          className={`flex items-center gap-1 rounded-full border-2 border-ink px-2 py-0.5 font-pixel text-xs ${game.mode === 'tug' && p.team !== undefined ? TEAM[p.team].bg : 'bg-white'} ${isSurvival(game.mode) && !p.alive ? 'opacity-40' : ''}`}
           title={p.nickname}
         >
           <PixelCat color={catOf(p.cat, p.number)} size={1} />
           {p.number}
+          {game.mode === 'heart' && p.alive && <Hearts total={START_HEARTS} left={p.hearts ?? START_HEARTS} size={1} />}
           {answers && answers[p.id] !== undefined && <span className="text-ok">✓</span>}
         </li>
       ))}
@@ -623,7 +718,7 @@ function Result({ game, players, onNew }: HostProps & { onNew: () => void }) {
   const m = MODES[game.mode]
   const top = useMemo(() => [...players].sort((a, b) => b.score - a.score).slice(0, 3).filter((p) => p.score > 0), [players])
   const winners = players.filter((p) => p.alive)
-  const unit = isSpeedMode(game.mode) ? '점' : '문제'
+  const unit = isSpeedMode(game.mode) || game.mode === 'treasure' ? '점' : '문제'
 
   return (
     <div className="text-center">
@@ -634,7 +729,20 @@ function Result({ game, players, onNew }: HostProps & { onNew: () => void }) {
         {game.vol}권 · {game.questions.length}문제
       </p>
 
-      {eliminates(game.mode) && (
+      {game.mode === 'boss' && (
+        <section className="pixel-panel mt-8 flex flex-col items-center p-6">
+          <BossMonster hp={game.bossHp} max={game.bossMax} size={9} />
+          <h2 className="pop mt-4 font-pixel text-4xl">{game.winner === 1 ? '🎉 낱말 몬스터를 물리쳤어요!' : '😤 아쉽게 놓쳤어요!'}</h2>
+          <div className="mt-4 w-full max-w-xl">
+            <BossBar hp={game.bossHp} max={game.bossMax} big />
+          </div>
+          <p className="mt-4 font-pixel text-lg">
+            우리 반이 함께 {game.bossMax - game.bossHp}번 공격했어요. {game.winner === 1 ? '모두의 힘이에요!' : '다음엔 꼭 이겨 봐요!'}
+          </p>
+        </section>
+      )}
+
+      {isSurvival(game.mode) && (
         <section className="pixel-panel mt-8 p-6">
           <h2 className="font-pixel text-2xl">🔔 끝까지 살아남은 친구 {winners.length}명</h2>
           <ul className="mt-6 flex flex-wrap justify-center gap-6">
@@ -681,9 +789,9 @@ function Result({ game, players, onNew }: HostProps & { onNew: () => void }) {
         </section>
       )}
 
-      {game.mode !== 'tug' && top.length > 0 && (
+      {game.mode !== 'tug' && game.mode !== 'boss' && top.length > 0 && (
         <section className="pixel-panel plain mx-auto mt-6 max-w-md p-5 font-pixel">
-          <h3 className="text-lg">⭐ {isSpeedMode(game.mode) ? '스피드 왕' : '가장 많이 맞힌 친구'}</h3>
+          <h3 className="text-lg">⭐ {isSpeedMode(game.mode) ? '스피드 왕' : game.mode === 'treasure' ? '보물 왕' : '가장 많이 맞힌 친구'}</h3>
           <ol className="mt-3 space-y-1">
             {top.map((p, i) => (
               <li key={p.id} className={i === 0 ? 'text-xl' : ''}>

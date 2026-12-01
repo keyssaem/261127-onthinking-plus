@@ -21,6 +21,34 @@ export default function GamePrompt({ q, mode, hint, big }: { q: Question; mode: 
         )}
       </>
     )
+  if (q.statement)
+    return (
+      <>
+        <p className={label}>맞으면 ⭕, 틀리면 ❌</p>
+        <p className={main}>{q.statement}</p>
+      </>
+    )
+  if (q.sentence && q.mark) {
+    // 비슷한 말: 문장 속 낱말에 밑줄
+    const stem = q.mark.replace(/하다$/, '')
+    const i = stem ? q.sentence.indexOf(stem) : -1
+    return (
+      <>
+        <p className={label}>밑줄 친 낱말과 뜻이 비슷한 말은?</p>
+        <p className={main}>
+          {i < 0 ? (
+            q.sentence
+          ) : (
+            <>
+              {q.sentence.slice(0, i)}
+              <u className="decoration-coral decoration-4 underline-offset-8">{q.sentence.slice(i, i + stem.length)}</u>
+              {q.sentence.slice(i + stem.length)}
+            </>
+          )}
+        </p>
+      </>
+    )
+  }
   if (q.sentence)
     return (
       <>
